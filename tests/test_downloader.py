@@ -122,6 +122,32 @@ def test_transient_failures_are_retried(serve, sleeps):
 
 
 @pytest.mark.parametrize(
+    ("header", "delay"),
+    [
+        ("Thu, 01 Jan 1970 00:01:07 GMT", 7),
+        ("Thu, 01 Jan 1970 00:03:00 GMT", 60),
+        ("Thu, 01 Jan 1970 00:00:50 GMT", 0),
+        ("Thu Jan  1 00:01:07 1970", 7),
+    ],
+)
+def test_retry_after_http_date(serve, sleeps, monkeypatch, header, delay):
+    monkeypatch.setattr(time, "time", lambda: 60)
+    failures = [{"status": 503, "headers": {"Retry-After": header}}]
+    serve(to_parquet(DATA), failures=failures)
+
+    assert get_downloader().download("nflverse-data", "a/b").equals(DATA)
+    assert sleeps == [delay]
+
+
+def test_invalid_retry_after_uses_backoff(serve, sleeps):
+    failures = [{"status": 429, "headers": {"Retry-After": "later"}}]
+    serve(to_parquet(DATA), failures=failures)
+
+    assert get_downloader().download("nflverse-data", "a/b").equals(DATA)
+    assert 1 <= sleeps[0] <= 2
+
+
+@pytest.mark.parametrize(
     ("response", "max_tries", "tries"),
     [
         ({"status": 404}, 3, 3),

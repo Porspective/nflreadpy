@@ -2,6 +2,8 @@
 
 import random
 import time
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin
 
 import polars as pl
@@ -35,13 +37,22 @@ def _is_transient(error: requests.exceptions.RequestException) -> bool:
 def _retry_delay(error: requests.exceptions.RequestException, tries: int) -> float:
     """Get the seconds to wait before the next try.
 
-    Uses the `Retry-After` header if the server sends seconds, otherwise
+    Accept `Retry-After` as seconds or an HTTP date. Otherwise use
     exponential backoff with jitter.
     """
     if error.response is not None:
         retry_after = error.response.headers.get("Retry-After", "")
         if retry_after.isdecimal():
             return min(int(retry_after), _MAX_RETRY_DELAY)
+        if retry_after:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                # The obsolete asctime form of HTTP dates omits the GMT suffix.
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                return min(max(0, retry_at.timestamp() - time.time()), _MAX_RETRY_DELAY)
+            except (ValueError, OverflowError, OSError):
+                pass
     return min(random.uniform(1, 2**tries), _MAX_RETRY_DELAY)
 
 
